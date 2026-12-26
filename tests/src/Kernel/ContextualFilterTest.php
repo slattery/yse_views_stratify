@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\yse_views_stratify\Kernel;
 
+use Drupal\Core\Field\FieldStorageDefinitionInterface;
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\views\Views;
 use PHPUnit\Framework\Attributes\Group;
@@ -106,6 +110,73 @@ class ContextualFilterTest extends StratifyKernelTestBase {
   }
 
   /**
+   * Tests a filter for several values.
+   */
+  public function testInheritedMultipleValues(): void {
+    $this->createUser([], 'first', FALSE, ['uid' => 5]);
+    $this->createUser([], 'second', FALSE, ['uid' => 6]);
+    $this->createNodes(1, ['promote' => 1]);
+    $this->createNodes(1, ['promote' => 1, 'uid' => 5]);
+    $this->createNodes(1, ['promote' => 1, 'uid' => 6]);
+    $this->assertInherited($this->handler('uid', 'numeric', ['break_phrase' => TRUE]), '5+6');
+  }
+
+  /**
+   * Tests a filter on a part of a date, for which there is no column.
+   */
+  public function testInheritedDate(): void {
+    $this->createNodes(1, ['promote' => 1, 'created' => strtotime('2020-06-01')]);
+    $this->createNodes(2, ['promote' => 1, 'created' => strtotime('2024-06-01')]);
+    $this->assertInherited($this->handler('created_year', 'date_year'), '2024');
+  }
+
+  /**
+   * Tests a filter on a term and the terms below it.
+   */
+  public function testInheritedTermDepth(): void {
+    Term::create(['tid' => 1, 'vid' => 'tags', 'name' => 'Parent'])->save();
+    Term::create(['tid' => 2, 'vid' => 'tags', 'name' => 'Child', 'parent' => [1]])->save();
+    $this->createTagsField();
+    $this->createNodes(1, ['promote' => 1]);
+    $this->createNodes(2, ['promote' => 1, 'field_tags' => [2]]);
+    $this->assertInherited($this->handler('term_node_tid_depth', 'taxonomy_index_tid_depth', ['depth' => 1]), '1');
+  }
+
+  /**
+   * Tests a filter that uses a relationship.
+   */
+  public function testInheritedRelationship(): void {
+    $this->createUser([], 'editor', FALSE, ['uid' => 5]);
+    $this->createNodes(1, ['promote' => 1]);
+    $this->createNodes(2, ['promote' => 1, 'uid' => 5]);
+    $this->assertInherited(
+      $this->handler('name', 'string', ['relationship' => 'uid'], 'users_field_data'),
+      'editor',
+      ['uid' => $this->handler('uid', 'standard', ['required' => TRUE])],
+    );
+  }
+
+  /**
+   * Tests the exception value, which turns a contextual filter off.
+   */
+  public function testInheritedException(): void {
+    $this->createNodes(1, ['type' => 'page']);
+    $this->createNodes(2, ['promote' => 1]);
+    $view = $this->createView([], self::ONE_ROW);
+    $displays = $view->get('display');
+    foreach ([self::EXCLUSIVE, self::REMAINDER] as $id) {
+      $displays[$id]['display_options'] = [
+        'arguments' => [
+          'type' => $this->handler('type', 'node_type', ['exception' => ['value' => 'all']]),
+        ],
+        'defaults' => ['arguments' => FALSE],
+      ];
+    }
+    $view->set('display', $displays)->save();
+    $this->assertSplit([2], [1, 3], ['all']);
+  }
+
+  /**
    * Tests a contextual filter that gets its value from the view's settings.
    */
   public function testDefaultValue(): void {
@@ -127,6 +198,26 @@ class ContextualFilterTest extends StratifyKernelTestBase {
     }
     $view->set('display', $displays)->save();
     $this->assertSplit([2], [3]);
+  }
+
+  /**
+   * Tests displays that use the same value for different contextual filters.
+   */
+  public function testSameValueForDifferentFilters(): void {
+    $this->createUser([], 'first', FALSE, ['uid' => 5]);
+    $this->createNodes(1, ['promote' => 1, 'uid' => 5]);
+    $this->createNodes(4, ['promote' => 1]);
+    $view = $this->createView([], self::ONE_ROW);
+    $displays = $view->get('display');
+    foreach ([self::EXCLUSIVE => 'nid', self::REMAINDER => 'uid'] as $id => $field) {
+      $displays[$id]['display_options'] = [
+        'arguments' => [$field => $this->handler($field, 'numeric')],
+        'defaults' => ['arguments' => FALSE],
+      ];
+    }
+    $view->set('display', $displays)->save();
+    // Node 5 is the first one with ID 5, node 1 the first one by user 5.
+    $this->assertSplit([5], [], ['5']);
   }
 
   /**
@@ -152,6 +243,24 @@ class ContextualFilterTest extends StratifyKernelTestBase {
       $view->execute();
       $this->assertSame($expected, array_map(fn($row) => (int) $row->_entity->id(), $view->result));
     }
+  }
+
+  /**
+   * Creates the field "field_tags".
+   */
+  protected function createTagsField(): void {
+    FieldStorageConfig::create([
+      'field_name' => 'field_tags',
+      'entity_type' => 'node',
+      'type' => 'entity_reference',
+      'cardinality' => FieldStorageDefinitionInterface::CARDINALITY_UNLIMITED,
+      'settings' => ['target_type' => 'taxonomy_term'],
+    ])->save();
+    FieldConfig::create([
+      'field_name' => 'field_tags',
+      'entity_type' => 'node',
+      'bundle' => 'article',
+    ])->save();
   }
 
 }

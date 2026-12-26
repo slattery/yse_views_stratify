@@ -8,6 +8,7 @@ use Drupal\Core\Database\Database;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests how the rows of a view are split.
@@ -53,6 +54,19 @@ class StratifyTest extends StratifyKernelTestBase {
   }
 
   /**
+   * Tests that the stratified rows are only remembered for one request.
+   */
+  public function testServiceReset(): void {
+    $this->createNodes(1, ['promote' => 1]);
+    $this->createView();
+    $this->assertSplit([1], []);
+    $this->createNodes(1, ['promote' => 1]);
+    // The new container has a new service, as in a new request.
+    $this->container->get('kernel')->rebuildContainer();
+    $this->assertSplit([1, 2], []);
+  }
+
+  /**
    * Tests a stratify query with a fixed number of rows.
    */
   public function testLimitedStratifyQuery(): void {
@@ -61,6 +75,39 @@ class StratifyTest extends StratifyKernelTestBase {
       'pager' => ['type' => 'some', 'options' => ['items_per_page' => 2, 'offset' => 0]],
     ]);
     $this->assertSplit([$top[0], $top[1]], [$top[2]]);
+  }
+
+  /**
+   * Tests that the page in the address does not change the split.
+   */
+  public function testPagedStratifyQuery(): void {
+    foreach ([0, 0, 1, 0, 1, 0, 1, 0] as $promote) {
+      $this->createNodes(1, ['promote' => $promote]);
+    }
+    $pager = fn(int $items) => [
+      'pager' => ['type' => 'full', 'options' => ['items_per_page' => $items, 'id' => 0]],
+    ];
+    $view = $this->createView([], $pager(2));
+    $displays = $view->get('display');
+    $displays[self::REMAINDER]['display_options'] = $pager(3) + ['defaults' => ['pager' => FALSE]];
+    $view->set('display', $displays)->save();
+
+    // The stratify query selects 3 and 5. The third promoted node, 7, is one of
+    // the others.
+    $this->setPage(1);
+    $this->assertSplit([3, 5], [6, 7, 8]);
+    $this->setPage(0);
+    $this->assertSplit([3, 5], [1, 2, 4]);
+  }
+
+  /**
+   * Starts a new request for a page of the pager.
+   */
+  protected function setPage(int $page): void {
+    $request = Request::create('/', 'GET', ['page' => (string) $page]);
+    $request->setSession($this->container->get('request_stack')->getSession());
+    $this->container->get('request_stack')->push($request);
+    $this->container->set('yse_views_stratify.views_stratify', NULL);
   }
 
   /**
@@ -102,6 +149,21 @@ class StratifyTest extends StratifyKernelTestBase {
     $this->assertSame([3], $this->ids(self::EXCLUSIVE));
     $this->assertNotContains(3, $this->ids(self::REMAINDER));
     $this->assertContains(2, $this->ids(self::REMAINDER));
+  }
+
+  /**
+   * Tests a view of content revisions, whose ID field is the revision ID.
+   */
+  public function testRevisions(): void {
+    $this->createNodes(1);
+    $this->createNodes(1, ['promote' => 1]);
+    $this->createView([
+      'fields' => ['title' => $this->handler('title', 'field', [], 'node_field_revision')],
+      'sorts' => ['vid' => $this->handler('vid', 'standard', [], 'node_field_revision')],
+    ], [
+      'filters' => ['promote' => $this->handler('promote', 'boolean', ['value' => '1'], 'node_field_revision')],
+    ], ['base_table' => 'node_field_revision', 'base_field' => 'vid']);
+    $this->assertSplit([2], [1]);
   }
 
 }
