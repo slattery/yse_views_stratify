@@ -1,0 +1,6 @@
+name: 'YSE Views Stratify test theme'
+type: theme
+description: 'Templates for the tests of YSE Views Stratify.'
+base theme: false
+core_version_requirement: ^11.5
+hidden: true
