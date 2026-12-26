@@ -1,6 +1,10 @@
 {
   "name": "slattery/yse_views_stratify",
-  "description": "Support for non-overlapping records in views displays for the same view",
+  "description": "Splits the rows of a view over two displays without overlap, such as featured content and the rest.",
   "type": "drupal-custom-module",
-  "license": "GPL-2.0-or-later"
+  "license": "GPL-2.0-or-later",
+  "require": {
+    "php": ">=8.3",
+    "drupal/core": "^11.5"
+  }
 }

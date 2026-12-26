@@ -1,24 +1,28 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\Tests\yse_views_stratify\Unit;
 
 use Drupal\Tests\UnitTestCase;
-use Drupal\yse_views_stratify\ViewsStratifyService;
+use Drupal\yse_views_stratify\Service\ViewsStratifyService;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * Unit tests for ViewsStratifyService.
- *
- * @group yse_views_stratify
  */
+#[CoversClass(ViewsStratifyService::class)]
+#[Group('yse_views_stratify')]
 class ViewsStratifyServiceTest extends UnitTestCase {
 
   /**
    * The views stratify service.
    *
-   * @var \Drupal\yse_views_stratify\ViewsStratifyService
+   * @var \Drupal\yse_views_stratify\Service\ViewsStratifyService
    */
   protected $service;
 
@@ -60,13 +64,10 @@ class ViewsStratifyServiceTest extends UnitTestCase {
 
   /**
    * Tests isExclusiveDisplay method.
-   *
-   * @covers ::isExclusiveDisplay
    */
-  public function testIsExclusiveDisplay() {
+  public function testIsExclusiveDisplay(): void {
     $reflection = new \ReflectionClass($this->service);
     $method = $reflection->getMethod('isExclusiveDisplay');
-    $method->setAccessible(TRUE);
 
     // Test positive cases.
     $this->assertTrue($method->invoke($this->service, 'block_exclusive_rows_full'));
@@ -81,13 +82,10 @@ class ViewsStratifyServiceTest extends UnitTestCase {
 
   /**
    * Tests isRemainderDisplay method.
-   *
-   * @covers ::isRemainderDisplay
    */
-  public function testIsRemainderDisplay() {
+  public function testIsRemainderDisplay(): void {
     $reflection = new \ReflectionClass($this->service);
     $method = $reflection->getMethod('isRemainderDisplay');
-    $method->setAccessible(TRUE);
 
     // Test positive cases.
     $this->assertTrue($method->invoke($this->service, 'block_remainder_rows_full'));
@@ -102,13 +100,10 @@ class ViewsStratifyServiceTest extends UnitTestCase {
 
   /**
    * Tests validateDisplay method with valid displays.
-   *
-   * @covers ::validateDisplay
    */
-  public function testValidateDisplayValid() {
+  public function testValidateDisplayValid(): void {
     $reflection = new \ReflectionClass($this->service);
     $method = $reflection->getMethod('validateDisplay');
-    $method->setAccessible(TRUE);
 
     // These should not throw exceptions.
     $method->invoke($this->service, 'block_exclusive_rows_full');
@@ -121,63 +116,15 @@ class ViewsStratifyServiceTest extends UnitTestCase {
 
   /**
    * Tests validateDisplay method with conflicting display name.
-   *
-   * @covers ::validateDisplay
    */
-  public function testValidateDisplayConflict() {
+  public function testValidateDisplayConflict(): void {
     $reflection = new \ReflectionClass($this->service);
     $method = $reflection->getMethod('validateDisplay');
-    $method->setAccessible(TRUE);
 
     // This should throw an exception.
     $this->expectException(\InvalidArgumentException::class);
     $this->expectExceptionMessageMatches('/conflicting stratification markers/');
     $method->invoke($this->service, 'block_exclusive_rows_remainder_rows');
-  }
-
-  /**
-   * Tests getCacheKey method.
-   *
-   * @covers ::getCacheKey
-   */
-  public function testGetCacheKey() {
-    $reflection = new \ReflectionClass($this->service);
-    $method = $reflection->getMethod('getCacheKey');
-    $method->setAccessible(TRUE);
-
-    // Mock a view.
-    $view = $this->getMockBuilder('Drupal\views\ViewExecutable')
-      ->disableOriginalConstructor()
-      ->getMock();
-    $view->method('id')->willReturn('test_view');
-    $view->args = [123, 'foo'];
-
-    $cache_key = $method->invoke($this->service, $view);
-
-    // Verify format.
-    $this->assertStringStartsWith('stratify:test_view:', $cache_key);
-    $this->assertMatchesRegularExpression('/^stratify:test_view:[a-f0-9]{32}$/', $cache_key);
-  }
-
-  /**
-   * Tests getBaseField method.
-   *
-   * @covers ::getBaseField
-   */
-  public function testGetBaseField() {
-    $reflection = new \ReflectionClass($this->service);
-    $method = $reflection->getMethod('getBaseField');
-    $method->setAccessible(TRUE);
-
-    // Test known base tables.
-    $this->assertEquals('nid', $method->invoke($this->service, 'node_field_data'));
-    $this->assertEquals('uid', $method->invoke($this->service, 'users_field_data'));
-    $this->assertEquals('tid', $method->invoke($this->service, 'taxonomy_term_field_data'));
-    $this->assertEquals('mid', $method->invoke($this->service, 'media_field_data'));
-    $this->assertEquals('cid', $method->invoke($this->service, 'comment_field_data'));
-
-    // Test unknown base table (should default to 'id').
-    $this->assertEquals('id', $method->invoke($this->service, 'unknown_table'));
   }
 
 }

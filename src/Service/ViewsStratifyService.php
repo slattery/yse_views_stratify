@@ -28,18 +28,18 @@ class ViewsStratifyService {
   protected $requestStack;
 
   /**
-   * Static cache for stratified entity IDs per request.
+   * The stratified IDs that were already looked up, by cache key.
    *
    * @var array
    */
-  protected static $stratifiedIdsCache = [];
+  protected $stratifiedIdsCache = [];
 
   /**
-   * Static cache for views that have stratification enabled.
+   * Whether views have a valid stratify query, by view ID.
    *
-   * @var array
+   * @var bool[]
    */
-  protected static $stratificationEnabledCache = [];
+  protected $stratificationEnabledCache = [];
 
   /**
    * Constructs a ViewsStratifyService object.
@@ -149,9 +149,9 @@ class ViewsStratifyService {
   protected function shouldApplyStratification(ViewExecutable $view): bool {
     $view_id = $view->id();
 
-    // Check static cache first.
-    if (isset(static::$stratificationEnabledCache[$view_id])) {
-      return static::$stratificationEnabledCache[$view_id];
+    // Use the result of an earlier call.
+    if (isset($this->stratificationEnabledCache[$view_id])) {
+      return $this->stratificationEnabledCache[$view_id];
     }
 
     // Check if the view has an embed_stratify_query display.
@@ -174,7 +174,7 @@ class ViewsStratifyService {
     }
 
     // Cache the result.
-    static::$stratificationEnabledCache[$view_id] = $has_stratify_query;
+    $this->stratificationEnabledCache[$view_id] = $has_stratify_query;
 
     return $has_stratify_query;
   }
@@ -238,9 +238,9 @@ class ViewsStratifyService {
     // Generate cache key based on the actual args we're using.
     $cache_key = $this->getCacheKey($view, $args);
 
-    // Check static cache first.
-    if (isset(static::$stratifiedIdsCache[$cache_key])) {
-      return static::$stratifiedIdsCache[$cache_key];
+    // Use the result of an earlier call.
+    if (isset($this->stratifiedIdsCache[$cache_key])) {
+      return $this->stratifiedIdsCache[$cache_key];
     }
 
     try {
@@ -270,21 +270,19 @@ class ViewsStratifyService {
         $this->inheritContextualFilters($view, $stratify_view, $args);
       }
 
+      // Always use the first page. Otherwise the page in the address, which is
+      // meant for the other displays, would change which rows are stratified.
+      $stratify_view->setCurrentPage(0);
+
       // Execute the stratify view.
       $stratify_view->execute();
 
       // Extract entity IDs from results.
       $entity_ids = [];
+      $base_field = $stratify_view->storage->get('base_field');
       foreach ($stratify_view->result as $row) {
-        // Try direct ID properties first.
-        if (isset($row->nid)) {
-          $entity_ids[] = $row->nid;
-        }
-        elseif (isset($row->uid)) {
-          $entity_ids[] = $row->uid;
-        }
-        elseif (isset($row->tid)) {
-          $entity_ids[] = $row->tid;
+        if (isset($row->{$base_field})) {
+          $entity_ids[] = $row->{$base_field};
         }
         // Fallback to entity object.
         elseif (isset($row->_entity) && $row->_entity->id()) {
@@ -293,7 +291,7 @@ class ViewsStratifyService {
       }
 
       // Cache the result for this request.
-      static::$stratifiedIdsCache[$cache_key] = $entity_ids;
+      $this->stratifiedIdsCache[$cache_key] = $entity_ids;
 
       return $entity_ids;
 
@@ -308,44 +306,50 @@ class ViewsStratifyService {
   }
 
   /**
-   * Inherits contextual filter configuration from source to target view.
+   * Passes the contextual filters of a view on to the stratify query.
+   *
+   * If the stratify query has no contextual filters, it gets those of the
+   * source view, with the relationships that they use.
    *
    * @param \Drupal\views\ViewExecutable $source_view
    *   The view to copy contextual filters from.
    * @param \Drupal\views\ViewExecutable $target_view
-   *   The view to add contextual filters to.
+   *   The stratify query. Its contextual filters must not be in use yet.
    * @param array $args
    *   The arguments to pass to the target view.
    */
   protected function inheritContextualFilters(ViewExecutable $source_view, ViewExecutable $target_view, array $args): void {
-    // Get contextual filter handlers from the source display.
-    $source_arguments = $source_view->display_handler->getHandlers('argument');
+    $source = $source_view->display_handler;
+    $target = $target_view->display_handler;
 
-    if (empty($source_arguments)) {
+    $arguments = $source->getOption('arguments');
+    if (empty($arguments)) {
       return;
     }
 
-    // Get existing arguments from the target view.
-    $target_arguments = $target_view->display_handler->getHandlers('argument');
-
-    // Only inherit if target has no arguments configured, or if we want to
-    // override them. For now, we'll add them dynamically to the query instead.
-    // This is safer than modifying the display handler configuration.
-
-    // Apply the contextual filters by directly modifying the query in
-    // hook_views_query_alter. For now, we'll pass arguments and let Views
-    // handle it, but we need to ensure the stratify query has matching filters.
-    // If it doesn't, we can add them to the query directly.
     $target_view->setArguments($args);
+    if (!empty($target->getOption('arguments'))) {
+      return;
+    }
 
-    // If target has no contextual filters configured, we need to apply them
-    // directly to the query. We'll do this by adding a query alter.
-    if (empty($target_arguments) && !empty($source_arguments)) {
-      // Store the filter info so we can apply it in the query alter.
-      $target_view->yse_inherited_filters = [
-        'filters' => $source_arguments,
-        'args' => $args,
-      ];
+    $source_relationships = $source->getOption('relationships') ?: [];
+    $relationships = $target->getOption('relationships') ?: [];
+    $missing = [];
+    foreach ($arguments as $argument) {
+      // A relationship can itself use another one, which must come first.
+      $id = $argument['relationship'] ?? 'none';
+      $chain = [];
+      while (isset($source_relationships[$id]) && !isset($relationships[$id]) && !isset($chain[$id])) {
+        $chain = [$id => $source_relationships[$id]] + $chain;
+        $id = $source_relationships[$id]['relationship'] ?? 'none';
+      }
+      $missing += $chain;
+    }
+
+    // This only changes the view in memory, not its configuration.
+    $target->overrideOption('arguments', $arguments);
+    if ($missing) {
+      $target->overrideOption('relationships', $relationships + $missing);
     }
   }
 
@@ -366,10 +370,9 @@ class ViewsStratifyService {
       return $args;
     }
 
-    // If view has no args but is nested (has parent views), try to get args
-    // from the request. This handles cases where the view area handler's
-    // inherit_arguments setting might not have been applied yet.
-    if (empty($args) && !empty($view->parent_views)) {
+    // If the view is in another view, use the route parameters of the page. The
+    // displays themselves don't use these, see the README.
+    if (!empty($view->parent_views)) {
       $request = $this->requestStack->getCurrentRequest();
       if ($request) {
         // Try to extract arguments from route parameters.
@@ -395,7 +398,12 @@ class ViewsStratifyService {
    *   The cache key.
    */
   protected function getCacheKey(ViewExecutable $view, array $args = []): string {
-    $args_hash = md5(serialize($args));
+    // Displays can have different contextual filters with the same values.
+    $filters = $args ? [
+      $view->display_handler->getOption('arguments'),
+      $view->display_handler->getOption('relationships'),
+    ] : [];
+    $args_hash = md5(serialize([$args, $filters]));
     return "stratify:{$view->id()}:{$args_hash}";
   }
 
@@ -415,7 +423,8 @@ class ViewsStratifyService {
 
     // Get the base table and field.
     $base_table = $query->view->storage->get('base_table');
-    $base_field = $this->getBaseField($base_table);
+    // Views sets this from the definition of the base table.
+    $base_field = $query->view->storage->get('base_field');
 
     if (empty($entity_ids)) {
       // No results - add impossible condition.
@@ -449,32 +458,11 @@ class ViewsStratifyService {
 
     // Get the base table and field.
     $base_table = $query->view->storage->get('base_table');
-    $base_field = $this->getBaseField($base_table);
+    // Views sets this from the definition of the base table.
+    $base_field = $query->view->storage->get('base_field');
 
     // Add NOT IN condition for the entity IDs.
     $query->addWhere(0, "{$base_table}.{$base_field}", $entity_ids, 'NOT IN');
-  }
-
-  /**
-   * Gets the base field name for a given base table.
-   *
-   * @param string $base_table
-   *   The base table name.
-   *
-   * @return string
-   *   The base field name (e.g., 'nid', 'uid', 'tid').
-   */
-  protected function getBaseField(string $base_table): string {
-    // Map common base tables to their ID fields.
-    $field_map = [
-      'node_field_data' => 'nid',
-      'users_field_data' => 'uid',
-      'taxonomy_term_field_data' => 'tid',
-      'media_field_data' => 'mid',
-      'comment_field_data' => 'cid',
-    ];
-
-    return $field_map[$base_table] ?? 'id';
   }
 
 }
