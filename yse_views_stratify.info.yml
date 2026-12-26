@@ -1,7 +1,8 @@
 name: 'YSE Views Stratify'
 type: module
-description: 'Provides convention-based view stratification to split results into exclusive and remainder sets.'
-package: 'Custom'
-core_version_requirement: ^10 || ^11
+description: 'Splits the rows of a view over two displays without overlap, such as featured content and the rest.'
+package: 'Views'
+version: v3.0.0
+core_version_requirement: ^11.5
 dependencies:
   - drupal:views
