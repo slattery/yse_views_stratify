@@ -1,0 +1,18 @@
+---
+label: 'Splitting a view into two sets of rows'
+top_level: true
+---
+<h2>{% trans %}Goal{% endtrans %}</h2>
+<p>{% trans %}Show some rows of a view in one place, such as featured content, and all other rows in another place, without repeating any.{% endtrans %}</p>
+<h2>{% trans %}Steps{% endtrans %}</h2>
+<ol>
+  <li>{% trans %}Create or edit a view, and set the filters, fields and sort order that both sets share.{% endtrans %}</li>
+  <li>{% trans %}Add an <em>Embed</em> display. If you can't choose this type, turn on <em>Allow embedded displays</em> in the settings of Views.{% endtrans %}</li>
+  <li>{% trans %}Under <em>Advanced</em>, change its <em>Machine name</em> to <code>embed_stratify_query</code>.{% endtrans %}</li>
+  <li>{% trans %}In this display, choose the rows that belong to the first set, for example with a filter on <em>Promoted to front page</em>. Override the settings for this display only. To limit their number, choose <em>Display a specified number of items</em> as the pager.{% endtrans %}</li>
+  <li>{% trans %}Add a display for the first set, with <code>exclusive_rows</code> in its machine name, such as <code>block_exclusive_rows</code>.{% endtrans %}</li>
+  <li>{% trans %}Add a display for all other rows, with <code>remainder_rows</code> in its machine name, such as <code>page_remainder_rows</code>.{% endtrans %}</li>
+  <li>{% trans %}Save the view, and place both displays on the page.{% endtrans %}</li>
+</ol>
+<h2>{% trans %}Contextual filters{% endtrans %}</h2>
+<p>{% trans %}The first set is chosen with the same contextual filter values as the display that is shown. If <code>embed_stratify_query</code> has no contextual filters, it uses those of that display. Give both displays the same contextual filters and values. Otherwise rows can be missing or repeated.{% endtrans %}</p>
